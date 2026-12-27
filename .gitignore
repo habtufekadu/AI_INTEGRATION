@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+node_modules
+server/chat.db
+server/__pycache__/
+UI/node_modules/
+first_files/

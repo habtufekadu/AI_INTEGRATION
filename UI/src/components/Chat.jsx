@@ -1,14 +1,19 @@
-/*
-  Chat.jsx — right panel. Composes MessageList + MessageInput.
-  No state of its own — receives everything via props.
-*/
 import MessageList from "./MessageList";
 import MessageInput from "./MessageInput";
 
-export default function Chat({ hasActiveNote, messages, sending, onSend }) {
+export default function Chat({
+  activeNoteTitle,
+  hasActiveNote,
+  messages,
+  sending,
+  onSend,
+}) {
   return (
     <main className="chat">
-      <MessageList messages={messages} />
+      <header className="chat-header">
+        <h1>{activeNoteTitle || "AskMyNotes"}</h1>
+      </header>
+      <MessageList messages={messages} sending={sending} />
       <MessageInput
         hasActiveNote={hasActiveNote}
         sending={sending}

@@ -1,17 +1,13 @@
-/*
-  NewNoteForm.jsx — the "create a note" form.
-  Owns its local input state (title, content) and clears them
-  after submit. The parent only cares about the final values,
-  which it receives via the onCreate callback.
-*/
 import { useState } from "react";
 
 export default function NewNoteForm({ onCreate }) {
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
 
+  const canCreate = title.trim().length > 0 && content.trim().length > 0;
+
   async function handleCreate() {
-    if (!title.trim() || !content.trim()) return;
+    if (!canCreate) return;
     await onCreate(title, content);
     setTitle("");
     setContent("");
@@ -20,16 +16,25 @@ export default function NewNoteForm({ onCreate }) {
   return (
     <>
       <input
-        placeholder="Title"
+        placeholder="Title (required)"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
       />
       <textarea
-        placeholder="Paste note content here..."
+        placeholder="Paste note content here (required)..."
         value={content}
         onChange={(e) => setContent(e.target.value)}
       />
-      <button onClick={handleCreate}>Create</button>
+      <button
+        onClick={handleCreate}
+        disabled={!canCreate}
+        style={{
+          opacity: canCreate ? 1 : 0.4,
+          cursor: canCreate ? "pointer" : "not-allowed",
+        }}
+      >
+        Create
+      </button>
     </>
   );
 }

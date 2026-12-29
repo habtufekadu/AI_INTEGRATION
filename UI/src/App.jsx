@@ -1,17 +1,10 @@
-/*
-  App.jsx — the top-level orchestrator.
-  Responsibilities:
-    - Hold the shared state (notes, activeId, messages, sending)
-    - Fetch data when needed (on mount, on activeId change)
-    - Pass state + callbacks down to Sidebar and Chat
-  Everything visual is delegated to child components.
-*/
 import { useEffect, useState } from "react";
 import "./App.css";
 import {
   getNotes,
   getMessages,
   createNote as apiCreateNote,
+  deleteNote as apiDeleteNote,
   sendChat,
 } from "./api";
 import Sidebar from "./components/Sidebar";
@@ -23,7 +16,9 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [sending, setSending] = useState(false);
 
-  // On mount: load notes, auto-select the first one.
+  // Derived: the currently selected note object (for its title in the header)
+  const activeNote = notes.find((n) => n.id === activeId) || null;
+
   useEffect(() => {
     (async () => {
       const data = await getNotes();
@@ -32,7 +27,6 @@ export default function App() {
     })();
   }, []);
 
-  // Whenever activeId changes: load that note's chat history.
   useEffect(() => {
     if (!activeId) {
       setMessages([]);
@@ -44,7 +38,6 @@ export default function App() {
     })();
   }, [activeId]);
 
-  // Called by NewNoteForm when the user submits the create form.
   async function handleCreateNote(title, content) {
     const created = await apiCreateNote(title, content);
     const data = await getNotes();
@@ -52,15 +45,20 @@ export default function App() {
     setActiveId(created.id);
   }
 
-  // Called by MessageInput when the user sends a message.
+  async function handleDeleteNote(noteId) {
+    await apiDeleteNote(noteId);
+    const data = await getNotes();
+    setNotes(data);
+    // If the deleted note was the active one, pick another (or none)
+    if (noteId === activeId) {
+      setActiveId(data.length > 0 ? data[0].id : null);
+    }
+  }
+
   async function handleSend(text) {
     if (!text.trim() || !activeId || sending) return;
-
     setSending(true);
-
-    // Optimistic UI: show the user's bubble immediately.
     setMessages((m) => [...m, { role: "user", content: text, provider: null }]);
-
     try {
       const data = await sendChat(activeId, text);
       setMessages((m) => [
@@ -88,8 +86,10 @@ export default function App() {
         activeId={activeId}
         onSelectNote={setActiveId}
         onCreateNote={handleCreateNote}
+        onDeleteNote={handleDeleteNote}
       />
       <Chat
+        activeNoteTitle={activeNote?.title || ""}
         hasActiveNote={activeId !== null}
         messages={messages}
         sending={sending}

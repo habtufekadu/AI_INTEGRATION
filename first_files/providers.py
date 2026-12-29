@@ -13,4 +13,16 @@ PROVIDERS = [
         "model": "openai/gpt-oss-120b",
         "notes": "Existing working setup. ~100 RPD on this model. Backup.",
     },
+        {
+        "name": "NVIDIA",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "api_key": os.getenv("NVIDIA_API_KEY"),
+        "model": "thinkingmachines/inkling-2-mini",
+    },
+        {
+        "name": "Cloudflare",
+        "base_url": f"https://api.cloudflare.com/client/v4/accounts/{os.getenv('CLOUDFLARE_ACCOUNT_ID')}/ai/v1",
+        "api_key": os.getenv("CLOUDFLARE_API_TOKEN"),
+        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    },
 ]

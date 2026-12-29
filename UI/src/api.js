@@ -1,9 +1,3 @@
-/*
-  api.js — every fetch call to the FastAPI backend lives here.
-  Components never call fetch directly; they call these helpers.
-  This means: if the API changes, you edit ONE file.
-*/
-
 const API = "http://localhost:8000";
 
 export async function getNotes() {
@@ -18,6 +12,10 @@ export async function createNote(title, content) {
     body: JSON.stringify({ title, content }),
   });
   return r.json();
+}
+
+export async function deleteNote(noteId) {
+  await fetch(`${API}/notes/${noteId}`, { method: "DELETE" });
 }
 
 export async function getMessages(noteId) {

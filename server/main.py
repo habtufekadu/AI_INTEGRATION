@@ -64,7 +64,9 @@ PROVIDERS = [
 class NoteCreate(BaseModel):
     title: str
     content: str
-
+class NoteUpdate(BaseModel):
+    title: str
+    content: str
 
 class ChatRequest(BaseModel):
     note_id: int
@@ -97,7 +99,7 @@ def call_ai(messages):
 def list_notes():
     conn = get_conn()
     rows = conn.execute(
-        "SELECT id, title, created_at FROM notes ORDER BY id DESC"
+        "SELECT id, title, content, created_at FROM notes ORDER BY id DESC"
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -194,12 +196,8 @@ def chat(req: ChatRequest):
 def chat_stream(req: ChatRequest):
     """
     Streaming version of /chat.
-    Returns SSE (text/event-stream) instead of a single JSON reply.
-    Events:
-      data: {"token": "..."}        ← a piece of the reply
-      data: {"provider": "Google"}  ← which provider answered
-      data: {"error": "..."}        ← something went wrong
-      data: [DONE]                  ← stream finished
+    Wrapped in try/finally so a client abort (Stop button) still saves
+    the partial reply that was generated before the disconnect.
     """
 
     conn = get_conn()
@@ -240,68 +238,108 @@ def chat_stream(req: ChatRequest):
     def event_generator():
         full_reply = ""
         provider_name = "none"
+        stream = None
 
-        for p in PROVIDERS:
-            if not p["api_key"]:
-                continue
-            try:
-                client = OpenAI(
-                    base_url=p["base_url"],
-                    api_key=p["api_key"],
-                    timeout=60.0,
-                )
-                kwargs = {
-                    "model": p["model"],
-                    "messages": full_messages,
-                    "stream": True,
-                }
-                if "max_tokens" in p:
-                    kwargs["max_tokens"] = p["max_tokens"]
-                if "extra_body" in p:
-                    kwargs["extra_body"] = p["extra_body"]
+        try:
+            for p in PROVIDERS:
+                if not p["api_key"]:
+                    continue
+                try:
+                    client = OpenAI(
+                        base_url=p["base_url"],
+                        api_key=p["api_key"],
+                        timeout=60.0,
+                    )
+                    kwargs = {
+                        "model": p["model"],
+                        "messages": full_messages,
+                        "stream": True,
+                    }
+                    if "max_tokens" in p:
+                        kwargs["max_tokens"] = p["max_tokens"]
+                    if "extra_body" in p:
+                        kwargs["extra_body"] = p["extra_body"]
 
-                stream = client.chat.completions.create(**kwargs)
+                    stream = client.chat.completions.create(**kwargs)
 
-                first_token = None
-                for chunk in stream:
-                    if chunk.choices and chunk.choices[0].delta.content:
-                        first_token = chunk.choices[0].delta.content
-                        break
-                if first_token is None:
+                    first_token = None
+                    for chunk in stream:
+                        if chunk.choices and chunk.choices[0].delta.content:
+                            first_token = chunk.choices[0].delta.content
+                            break
+                    if first_token is None:
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                        stream = None
+                        continue
+
+                    provider_name = p["name"]
+                    yield f"data: {json.dumps({'provider': provider_name})}\n\n"
+
+                    full_reply += first_token
+                    yield f"data: {json.dumps({'token': first_token}, ensure_ascii=False)}\n\n"
+
+                    for chunk in stream:
+                        if chunk.choices and chunk.choices[0].delta.content:
+                            token = chunk.choices[0].delta.content
+                            full_reply += token
+                            yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
+
+                    yield "data: [DONE]\n\n"
+                    return
+                except RateLimitError:
+                    continue
+                except Exception:
                     continue
 
-                provider_name = p["name"]
-                yield f"data: {json.dumps({'provider': provider_name})}\n\n"
+            yield f"data: {json.dumps({'error': 'All providers failed.'})}\n\n"
+            yield "data: [DONE]\n\n"
 
-                full_reply += first_token
-                yield f"data: {json.dumps({'token': first_token}, ensure_ascii=False)}\n\n"
+        except GeneratorExit:
+            # Client disconnected (Stop button / closed tab).
+            # Re-raise so Python knows we're shutting down cleanly.
+            raise
+        finally:
+            # Always close the upstream HTTP stream so the provider stops generating.
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
 
-                for chunk in stream:
-                    if chunk.choices and chunk.choices[0].delta.content:
-                        token = chunk.choices[0].delta.content
-                        full_reply += token
-                        yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
-
-                conn2 = get_conn()
-                conn2.execute(
-                    "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
-                    (req.note_id, "user", req.message, None),
-                )
-                conn2.execute(
-                    "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
-                    (req.note_id, "assistant", full_reply, provider_name),
-                )
-                conn2.commit()
-                conn2.close()
-
-                yield "data: [DONE]\n\n"
-                return
-            except RateLimitError:
-                continue
-            except Exception:
-                continue
-
-        yield f"data: {json.dumps({'error': 'All providers failed.'})}\n\n"
-        yield "data: [DONE]\n\n"
+            # Save whatever we accumulated (full reply OR partial reply).
+            if full_reply and provider_name != "none":
+                try:
+                    conn2 = get_conn()
+                    conn2.execute(
+                        "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
+                        (req.note_id, "user", req.message, None),
+                    )
+                    conn2.execute(
+                        "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
+                        (req.note_id, "assistant", full_reply, provider_name),
+                    )
+                    conn2.commit()
+                    conn2.close()
+                except Exception:
+                    pass
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+@app.put("/notes/{note_id}")
+def update_note(note_id: int, note: NoteUpdate):
+    conn = get_conn()
+    existing = conn.execute(
+        "SELECT id FROM notes WHERE id = ?", (note_id,)
+    ).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(404, "Note not found")
+    conn.execute(
+        "UPDATE notes SET title = ?, content = ? WHERE id = ?",
+        (note.title, note.content, note_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"id": note_id, "title": note.title}

@@ -14,6 +14,15 @@ export async function createNote(title, content) {
   return r.json();
 }
 
+export async function updateNote(noteId, title, content) {
+  const r = await fetch(`${API}/notes/${noteId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, content }),
+  });
+  return r.json();
+}
+
 export async function deleteNote(noteId) {
   await fetch(`${API}/notes/${noteId}`, { method: "DELETE" });
 }
@@ -31,26 +40,65 @@ export async function sendChat(noteId, message) {
   });
   return r.json();
 }
+
 export async function sendChatStream(
   noteId,
   message,
-  { onToken, onProvider, onDone, onError },
+  { onToken, onProvider, onDone, onError, onNetworkError, signal } = {},
 ) {
-  const res = await fetch(`${API}/chat/stream`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note_id: noteId, message }),
-  });
+  let res;
+  try {
+    res = await fetch(`${API}/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note_id: noteId, message }),
+      signal,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") {
+      onDone();
+      return;
+    }
+    // fetch() itself threw → backend is unreachable.
+    if (onNetworkError) onNetworkError(err.message || "Network error");
+    onDone();
+    return;
+  }
+
+  // Non-2xx response → backend returned an error (500 etc.)
+  if (!res.ok) {
+    if (onNetworkError) onNetworkError(`Server error ${res.status}`);
+    onDone();
+    return;
+  }
+
+  if (!res.body) {
+    if (onNetworkError) onNetworkError("No response body");
+    onDone();
+    return;
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
   while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    let result;
+    try {
+      result = await reader.read();
+    } catch (err) {
+      if (err.name === "AbortError") {
+        onDone();
+        return;
+      }
+      if (onNetworkError) onNetworkError(err.message || "Stream error");
+      onDone();
+      return;
+    }
 
-    buffer += decoder.decode(value, { stream: true });
+    if (result.done) break;
+
+    buffer += decoder.decode(result.value, { stream: true });
 
     const parts = buffer.split("\n\n");
     buffer = parts.pop() || "";
@@ -64,10 +112,14 @@ export async function sendChatStream(
         return;
       }
 
-      const parsed = JSON.parse(data);
-      if (parsed.token) onToken(parsed.token);
-      if (parsed.provider) onProvider(parsed.provider);
-      if (parsed.error) onError(parsed.error);
+      try {
+        const parsed = JSON.parse(data);
+        if (parsed.token) onToken(parsed.token);
+        if (parsed.provider) onProvider(parsed.provider);
+        if (parsed.error) onError(parsed.error);
+      } catch {
+        // ignore malformed chunk
+      }
     }
   }
 

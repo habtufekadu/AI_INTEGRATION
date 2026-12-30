@@ -7,6 +7,7 @@ export default function Chat({
   messages,
   sending,
   onSend,
+  onStop,
   sidebarOpen,
   onToggleSidebar,
 }) {
@@ -20,7 +21,6 @@ export default function Chat({
           aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
         >
           {sidebarOpen ? (
-            /* Sidebar is OPEN → this icon means "collapse to the left" */
             <svg
               width="18"
               height="18"
@@ -36,7 +36,6 @@ export default function Chat({
               <polyline points="16 9 13 12 16 15" />
             </svg>
           ) : (
-            /* Sidebar is CLOSED → this icon means "expand to the right" */
             <svg
               width="18"
               height="18"
@@ -60,6 +59,7 @@ export default function Chat({
         hasActiveNote={hasActiveNote}
         sending={sending}
         onSend={onSend}
+        onStop={onStop}
       />
     </main>
   );

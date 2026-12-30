@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import "./App.css";
+import "highlight.js/styles/github.css";
+
 import {
   getNotes,
   getMessages,
   createNote as apiCreateNote,
   deleteNote as apiDeleteNote,
-  sendChat,
+  sendChatStream,
 } from "./api";
 import Sidebar from "./components/Sidebar";
 import Chat from "./components/Chat";
@@ -15,6 +17,7 @@ export default function App() {
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [sending, setSending] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Derived: the currently selected note object (for its title in the header)
   const activeNote = notes.find((n) => n.id === activeId) || null;
@@ -57,24 +60,62 @@ export default function App() {
 
   async function handleSend(text) {
     if (!text.trim() || !activeId || sending) return;
+
     setSending(true);
+
+    // 1) user message
     setMessages((m) => [...m, { role: "user", content: text, provider: null }]);
+
+    // 2) empty assistant placeholder — tokens will fill it
+    setMessages((m) => [
+      ...m,
+      { role: "assistant", content: "", provider: null },
+    ]);
+
     try {
-      const data = await sendChat(activeId, text);
-      setMessages((m) => [
-        ...m,
-        { role: "assistant", content: data.reply, provider: data.provider },
-      ]);
+      await sendChatStream(activeId, text, {
+        onToken: (token) => {
+          setMessages((m) => {
+            const copy = [...m];
+            const last = copy[copy.length - 1];
+            copy[copy.length - 1] = { ...last, content: last.content + token };
+            return copy;
+          });
+        },
+        onProvider: (provider) => {
+          setMessages((m) => {
+            const copy = [...m];
+            const last = copy[copy.length - 1];
+            copy[copy.length - 1] = { ...last, provider };
+            return copy;
+          });
+        },
+        onError: (errMsg) => {
+          setMessages((m) => {
+            const copy = [...m];
+            const last = copy[copy.length - 1];
+            copy[copy.length - 1] = {
+              ...last,
+              content: errMsg,
+              provider: "error",
+            };
+            return copy;
+          });
+          setSending(false);
+        },
+        onDone: () => setSending(false),
+      });
     } catch (e) {
-      setMessages((m) => [
-        ...m,
-        {
-          role: "assistant",
+      setMessages((m) => {
+        const copy = [...m];
+        const last = copy[copy.length - 1];
+        copy[copy.length - 1] = {
+          ...last,
           content: "Error: " + e.message,
           provider: "error",
-        },
-      ]);
-    } finally {
+        };
+        return copy;
+      });
       setSending(false);
     }
   }
@@ -82,6 +123,7 @@ export default function App() {
   return (
     <div className="layout">
       <Sidebar
+        open={sidebarOpen}
         notes={notes}
         activeId={activeId}
         onSelectNote={setActiveId}
@@ -94,6 +136,8 @@ export default function App() {
         messages={messages}
         sending={sending}
         onSend={handleSend}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
       />
     </div>
   );

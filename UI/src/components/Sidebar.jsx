@@ -2,6 +2,7 @@ import NoteList from "./NoteList";
 import NewNoteForm from "./NewNoteForm";
 
 export default function Sidebar({
+  open,
   notes,
   activeId,
   onSelectNote,
@@ -9,7 +10,7 @@ export default function Sidebar({
   onDeleteNote,
 }) {
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${open ? "" : "closed"}`}>
       <h2>Notes</h2>
       <NoteList
         notes={notes}

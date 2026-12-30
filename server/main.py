@@ -15,6 +15,8 @@ from pydantic import BaseModel
 from openai import OpenAI, RateLimitError
 from dotenv import load_dotenv
 import os
+import json
+from fastapi.responses import StreamingResponse
 
 from db import init_db, get_conn
 
@@ -155,10 +157,15 @@ def chat(req: ChatRequest):
     history = [{"role": r["role"], "content": r["content"]} for r in rows]
 
     system_prompt = (
-        "Answer using ONLY the notes below. "
-        "If the answer is not in the notes, reply exactly: "
-        "\"I don't find that in your notes.\" "
-        "Do not use outside knowledge.\n\n"
+        "Answer using ONLY the facts in the notes below. "
+        "You may freely reformat, summarize, reorganize, or restructure "
+        "information from the notes — for example into tables, bullet lists, "
+        "numbered lists, code blocks, headings, or comparisons — as long as "
+        "the underlying facts come from the notes. "
+        "Reformatting is NOT outside knowledge. "
+        "Only reply \"I don't find that in your notes.\" when the notes "
+        "truly do not contain the information being asked about. "
+        "Do not invent facts, numbers, names, or dates that are not in the notes.\n\n"
         f"NOTES:\n{note['content']}"
     )
 
@@ -182,3 +189,119 @@ def chat(req: ChatRequest):
     conn.close()
 
     return {"reply": reply, "provider": provider}
+
+@app.post("/chat/stream")
+def chat_stream(req: ChatRequest):
+    """
+    Streaming version of /chat.
+    Returns SSE (text/event-stream) instead of a single JSON reply.
+    Events:
+      data: {"token": "..."}        ← a piece of the reply
+      data: {"provider": "Google"}  ← which provider answered
+      data: {"error": "..."}        ← something went wrong
+      data: [DONE]                  ← stream finished
+    """
+
+    conn = get_conn()
+    note = conn.execute(
+        "SELECT content FROM notes WHERE id = ?", (req.note_id,)
+    ).fetchone()
+    if not note:
+        conn.close()
+        raise HTTPException(404, "Note not found")
+
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE note_id = ? ORDER BY id",
+        (req.note_id,),
+    ).fetchall()
+    conn.close()
+
+    history = [{"role": r["role"], "content": r["content"]} for r in rows]
+
+    system_prompt = (
+        "Answer using ONLY the facts in the notes below. "
+        "You may freely reformat, summarize, reorganize, or restructure "
+        "information from the notes — for example into tables, bullet lists, "
+        "numbered lists, code blocks, headings, or comparisons — as long as "
+        "the underlying facts come from the notes. "
+        "Reformatting is NOT outside knowledge. "
+        "Only reply \"I don't find that in your notes.\" when the notes "
+        "truly do not contain the information being asked about. "
+        "Do not invent facts, numbers, names, or dates that are not in the notes.\n\n"
+        f"NOTES:\n{note['content']}"
+    )
+
+    full_messages = (
+        [{"role": "system", "content": system_prompt}]
+        + history
+        + [{"role": "user", "content": req.message}]
+    )
+
+    def event_generator():
+        full_reply = ""
+        provider_name = "none"
+
+        for p in PROVIDERS:
+            if not p["api_key"]:
+                continue
+            try:
+                client = OpenAI(
+                    base_url=p["base_url"],
+                    api_key=p["api_key"],
+                    timeout=60.0,
+                )
+                kwargs = {
+                    "model": p["model"],
+                    "messages": full_messages,
+                    "stream": True,
+                }
+                if "max_tokens" in p:
+                    kwargs["max_tokens"] = p["max_tokens"]
+                if "extra_body" in p:
+                    kwargs["extra_body"] = p["extra_body"]
+
+                stream = client.chat.completions.create(**kwargs)
+
+                first_token = None
+                for chunk in stream:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        first_token = chunk.choices[0].delta.content
+                        break
+                if first_token is None:
+                    continue
+
+                provider_name = p["name"]
+                yield f"data: {json.dumps({'provider': provider_name})}\n\n"
+
+                full_reply += first_token
+                yield f"data: {json.dumps({'token': first_token}, ensure_ascii=False)}\n\n"
+
+                for chunk in stream:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        token = chunk.choices[0].delta.content
+                        full_reply += token
+                        yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
+
+                conn2 = get_conn()
+                conn2.execute(
+                    "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
+                    (req.note_id, "user", req.message, None),
+                )
+                conn2.execute(
+                    "INSERT INTO messages (note_id, role, content, provider) VALUES (?, ?, ?, ?)",
+                    (req.note_id, "assistant", full_reply, provider_name),
+                )
+                conn2.commit()
+                conn2.close()
+
+                yield "data: [DONE]\n\n"
+                return
+            except RateLimitError:
+                continue
+            except Exception:
+                continue
+
+        yield f"data: {json.dumps({'error': 'All providers failed.'})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")

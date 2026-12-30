@@ -26,6 +26,7 @@ body {
   display: flex;
   height: 100vh;
   overflow: hidden;
+  border: 0;
 }
 
 /* =============== Sidebar =============== */
@@ -37,6 +38,13 @@ body {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  flex-shrink: 0; /* ← never shrink below 280px */
+  margin-left: 0; /* ← default: visible */
+  transition: margin-left 0.25s ease; /* ← slide animation */
+}
+
+.sidebar.closed {
+  margin-left: -280px; /* ← slide off-screen */
 }
 
 .sidebar h2,
@@ -177,18 +185,25 @@ body {
 
 /* =============== Chat header =============== */
 .chat-header {
-  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
   border-bottom: 1px solid #e5e7eb;
   background: #ffffff;
   flex-shrink: 0;
 }
+
 .chat-header h1 {
   font-size: 15px;
   font-weight: 600;
   color: #111827;
-  max-width: 816px;
-  margin: 0 auto;
-  padding: 0 24px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
 }
 
 /* =============== Messages =============== */
@@ -248,10 +263,15 @@ body {
 }
 
 .msg-body {
-  white-space: pre-wrap;
   word-wrap: break-word;
   line-height: 1.7;
   font-size: 15px;
+}
+
+/* Only user messages use pre-wrap (they type plain text).
+   Assistant messages use markdown → react-markdown handles spacing. */
+.msg.user .msg-body {
+  white-space: pre-wrap;
 }
 
 /* User: subtle gray bubble, right-aligned */
@@ -386,4 +406,177 @@ body {
   background: #e5e7eb;
   color: #9ca3af;
   cursor: not-allowed;
+}
+/* =============== Markdown inside assistant messages =============== */
+
+.msg.assistant .msg-body > *:first-child {
+  margin-top: 0;
+}
+.msg.assistant .msg-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.msg.assistant .msg-body p {
+  margin: 0 0 12px 0;
+}
+
+.msg.assistant .msg-body h1,
+.msg.assistant .msg-body h2,
+.msg.assistant .msg-body h3,
+.msg.assistant .msg-body h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 18px 0 10px 0;
+  color: #111827;
+}
+.msg.assistant .msg-body h1 {
+  font-size: 22px;
+}
+.msg.assistant .msg-body h2 {
+  font-size: 19px;
+}
+.msg.assistant .msg-body h3 {
+  font-size: 17px;
+}
+.msg.assistant .msg-body h4 {
+  font-size: 15px;
+}
+
+.msg.assistant .msg-body ul,
+.msg.assistant .msg-body ol {
+  margin: 8px 0 14px 0;
+  padding-left: 24px;
+}
+.msg.assistant .msg-body li {
+  margin-bottom: 4px;
+}
+.msg.assistant .msg-body li > p {
+  margin-bottom: 4px;
+}
+
+.msg.assistant .msg-body a {
+  color: #4f46e5;
+  text-decoration: underline;
+  text-decoration-color: rgba(79, 70, 229, 0.4);
+  text-underline-offset: 2px;
+}
+.msg.assistant .msg-body a:hover {
+  text-decoration-color: #4f46e5;
+}
+
+.msg.assistant .msg-body strong {
+  font-weight: 600;
+  color: #111827;
+}
+
+.msg.assistant .msg-body blockquote {
+  border-left: 3px solid #c7d2fe;
+  padding: 4px 0 4px 14px;
+  margin: 12px 0;
+  color: #4b5563;
+  font-style: italic;
+}
+
+.msg.assistant .msg-body hr {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 16px 0;
+}
+
+/* Inline code */
+.msg.assistant .msg-body code {
+  font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  font-size: 0.9em;
+  background: #f3f4f6;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #7c3aed;
+}
+
+/* Code blocks (fenced) — highlight.js adds hljs-* class names inside */
+.msg.assistant .msg-body pre {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 12px 0;
+  line-height: 1.55;
+}
+.msg.assistant .msg-body pre code {
+  background: transparent;
+  color: #111827;
+  padding: 0;
+  border-radius: 0;
+  font-size: 13.5px;
+}
+
+/* Tables (from remark-gfm) */
+.msg.assistant .msg-body table {
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 14px;
+  width: 100%;
+}
+.msg.assistant .msg-body th,
+.msg.assistant .msg-body td {
+  border: 1px solid #e5e7eb;
+  padding: 8px 12px;
+  text-align: left;
+}
+.msg.assistant .msg-body th {
+  background: #f9fafb;
+  font-weight: 600;
+}
+/* ===== Fix: assistant message layout ===== */
+.msg.assistant .msg-body {
+  text-align: left; /* force left even if something else tried to center */
+  width: 100%; /* make the body fill the .msg column — gives lists room */
+  max-width: 100%;
+}
+
+.msg.user .msg-body {
+  text-align: left;
+}
+/* =============== Sidebar toggle button =============== */
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #6b7280;
+  flex-shrink: 0;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.sidebar-toggle:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.sidebar-toggle:active {
+  background: #e5e7eb;
+}
+
+/* =============== Mobile: sidebar overlays the chat =============== */
+@media (max-width: 720px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 100;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.1);
+  }
+  .sidebar.closed {
+    margin-left: -280px;
+    box-shadow: none;
+  }
 }
